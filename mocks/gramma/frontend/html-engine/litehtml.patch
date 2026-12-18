@@ -1,0 +1,126 @@
+gràmma's changes to litehtml, applied by apply-patch.cmake to the commit pinned in CMakeLists.txt.
+Each change is marked "gràmma:" in the code. Text before the first diff is ignored by git apply.
+
+- document_container.h, el_text.cpp: draw_text_on_background() passes the background below a text
+  run, so the reader can lighten dark author text without touching text on light author backgrounds.
+- master_css.h: no font reset for tables in quirks mode; mail without a doctype keeps its font in
+  tables, as in webmail.
+- document.cpp: the document width counts content a table paints beyond its box, so it can be scrolled to.
+- render_image.cpp: a picture narrowed by max-width keeps its proportions even when it was given a height.
+
+Kept here, not offered upstream: each deviates from browsers on purpose or serves only gràmma.
+
+diff --git a/include/litehtml/document_container.h b/include/litehtml/document_container.h
+index 74d64a44..db9f2e8a 100644
+--- a/include/litehtml/document_container.h
++++ b/include/litehtml/document_container.h
+@@ -44,6 +44,16 @@ namespace litehtml
+         virtual void               draw_text(litehtml::uint_ptr hdc, const char* text, litehtml::uint_ptr hFont,
+                                              litehtml::web_color color, const litehtml::position& pos,
+                                              const litehtml::clipping* clip)                                     = 0;
++        // gràmma: draws a text run like draw_text(), and also passes the background of the nearest ancestor
++        // that has one (nullptr if none does). gràmma's reader lightens dark author text on its dark window,
++        // but must leave text alone that sits on the author's own light background, such as a white
++        // newsletter card. The default calls draw_text(), so containers that do not need it are unaffected.
++        virtual void draw_text_on_background(litehtml::uint_ptr hdc, const char* text, litehtml::uint_ptr hFont,
++                                             litehtml::web_color color, const litehtml::position& pos,
++                                             const litehtml::clipping* clip, const litehtml::background* /*surface*/)
++        {
++            draw_text(hdc, text, hFont, color, pos, clip);
++        }
+         virtual pixel_t            pt_to_px(float pt) const                                                      = 0;
+         virtual pixel_t            get_default_font_size() const                                                 = 0;
+         virtual const char*        get_default_font_name() const                                                 = 0;
+diff --git a/include/litehtml/master_css.h b/include/litehtml/master_css.h
+index 53010c8a..842df3fb 100644
+--- a/include/litehtml/master_css.h
++++ b/include/litehtml/master_css.h
+@@ -626,13 +626,10 @@ figcaption {
+     // Quirks mode only (see document::finalize_from_external_root). Browsers keep the font of the
+     // document out of tables in quirks mode, emulating the HTML4-era user agents (Gecko's quirk.css).
+     // In standards mode all inherited properties are inherited as required by CSS 2.1 6.2.
++    // gràmma: the rule above is left out. Mail without a doctype is parsed in quirks mode, yet Gmail and
++    // other webmail show it inside their own standards-mode page, where a table keeps the font of the text
++    // it sits in. With the rule, the text inside tables of such mail would jump to 16px.
+     const char* const quirks_css = R"##(
+-table, caption {
+-	font-size: medium;
+-	font-weight: normal;
+-	font-style: normal;
+-	font-variant: normal;
+-}
+ )##";
+ }
+ #endif // LITEHTML_MASTER_CSS_H
+diff --git a/src/document.cpp b/src/document.cpp
+index e420d720..d1685b3e 100644
+--- a/src/document.cpp
++++ b/src/document.cpp
+@@ -644,6 +644,10 @@ namespace litehtml
+                 m_size.width  = 0;
+                 m_size.height = 0;
+                 m_root_render->calc_document_size(m_size);
++                // gràmma: calc_document_size() does not look inside tables, yet a fixed-width table can
++                // paint content beyond its box, such as a long unbreakable link. Count everything painted,
++                // so the reader can scroll horizontally to it instead of cutting it off.
++                m_size.width = std::max(m_size.width, m_root_render->m_bounds.right());
+             }
+         } else if(rt != render_fixed_only)
+         {
+@@ -1588,6 +1592,8 @@ namespace litehtml
+         m_root_render->render_positioned(render_all);
+         m_size = {};
+         m_root_render->calc_document_size(m_size);
++        // gràmma: as in render(), count content a table paints beyond its box.
++        m_size.width = std::max(m_size.width, m_root_render->m_bounds.right());
+ 
+         // Report the new areas; the old ones were reported before the styles were recomputed.
+         for(const auto& root : roots)
+diff --git a/src/el_text.cpp b/src/el_text.cpp
+index 65bda27a..496947f3 100644
+--- a/src/el_text.cpp
++++ b/src/el_text.cpp
+@@ -156,8 +156,15 @@ void litehtml::el_text::draw(uint_ptr hdc, pixel_t x, pixel_t y, const position*
+             if(font)
+             {
+                 web_color color = el_parent->css().get_color();
+-                doc->container()->draw_text(hdc, m_use_transformed ? m_transformed_text.c_str() : m_text.c_str(), font,
+-                                            color, pos, clip_chain);
++                // gràmma: find the background the text is drawn on, for draw_text_on_background().
++                const background* surface = nullptr;
++                for(auto ancestor = el_parent; ancestor && !surface; ancestor = ancestor->parent())
++                {
++                    surface = ancestor->get_background(true);
++                }
++                doc->container()->draw_text_on_background(
++                    hdc, m_use_transformed ? m_transformed_text.c_str() : m_text.c_str(), font, color, pos, clip_chain,
++                    surface);
+             }
+         }
+     }
+diff --git a/src/render_image.cpp b/src/render_image.cpp
+index b1d8a046..512d6b29 100644
+--- a/src/render_image.cpp
++++ b/src/render_image.cpp
+@@ -221,8 +221,19 @@ litehtml::pixel_t litehtml::render_item_image::_render(pixel_t x, pixel_t y,
+         }
+     } else
+     {
+-        m_pos.width  = clamp_width(src_el()->css().get_width().calc_percent(parent_width) - bs_width);
+-        m_pos.height = clamp_height(self_size.height.value - bs_height);
++        const pixel_t width = src_el()->css().get_width().calc_percent(parent_width) - bs_width;
++        m_pos.width         = clamp_width(width);
++        m_pos.height        = self_size.height.value - bs_height;
++        // gràmma: a picture given both a width and a height keeps their proportions when max-width narrows
++        // it. Browsers keep the height and squash the picture. Outlook sizes quoted pictures this way, and
++        // gràmma's reader narrows every picture to the text with max-width:100%. Pictures that are not
++        // narrowed keep the size they were given, so spacers and divider lines stretched from a 1x1 image
++        // stay as the author meant them; height:auto would break those.
++        if(keep_ratio && width > 0_px && m_pos.width < width)
++        {
++            m_pos.height = m_pos.height * m_pos.width / width;
++        }
++        m_pos.height = clamp_height(m_pos.height);
+     }
+ 
+     if(stretch_width)
