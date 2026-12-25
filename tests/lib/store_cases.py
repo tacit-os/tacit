@@ -177,6 +177,26 @@ def can():
                                                                           "code", "libreoffice-fresh", "libreoffice-still", "gimp", "gnome-mines")}
 
 
+def shot_drift():
+    """the issue's chosen screenshot is gone from the catalogue (VLC's 922dfd57): the spread falls back to the first
+    screenshot without cropping it with the old shot's crop, which was measured for another picture"""
+    s = load("stored")
+    ed = {"feature": {"pkg": "a", "crop": [0, 0, 1, 1]}, "picks": [], "jobs": [], "apps": {},
+          "issue": [{"layout": "cinema", "pkg": "vlc", "shot": "922dfd57", "crop": [0.008, 0.095, 0.984, 0.775]}]}
+    urls = ["https://images.videolan.org/vlc/screenshots/2.0.0/vlc-2.0-poney.jpg",
+            "https://images.videolan.org/vlc/screenshots/2.0.0/vlc-2.0-gnome3-open.jpg"]
+    cat = {"vlc": {"shots": [{"url": u, "caption": ""} for u in urls]}}
+    s.shot = lambda url, wide=1600: f"{hashlib.sha1(url.encode()).hexdigest()[:8]}-{wide}.jpg"
+    s.cropped = lambda path, crop: path + "-cropped"
+    s.tone = lambda path: "#123456"
+    s.brightness = lambda path: 0.4
+    s.aspect = lambda path: 1.6
+    s.run = lambda *a, **k: "1000"
+    stale = s.issue(ed, cat)[0]["picture"]
+    ed["issue"][0]["shot"] = hashlib.sha1(urls[1].encode()).hexdigest()[:8]
+    return {"stale": stale, "exact": s.issue(ed, cat)[0]["picture"], "cover": s.cover("vlc", ed, cat)}
+
+
 def restart_mark():
     """Get X and the updates (stored.py install_ with everything) and a plain Get through pacman, with pacman's run
     replaced by one that succeeds: whether each left the restart mark, and what the backend says of it before and after the
@@ -299,7 +319,7 @@ def fetch_again(resumes):
     return {"said": said, "calls": [["-C" in c, c[-1].rsplit("/", 1)[-1]] for c in (json.loads(l) for l in open(log))] if os.path.exists(log) else []}
 
 
-CASES = {"yours": yours, "can": can, "version": version, "restart-mark": restart_mark, "remove-open": remove_open, "fake-install": fake_install, "progress": progress,
+CASES = {"yours": yours, "can": can, "shot-drift": shot_drift, "version": version, "restart-mark": restart_mark, "remove-open": remove_open, "fake-install": fake_install, "progress": progress,
          "lists-slow": lambda: lists_on_a_line(125_000), "lists-stalled": lambda: lists_on_a_line(500), "lists-dead": lambda: lists_on_a_line(0),
          "fetch-no-resume": lambda: fetch_again(False), "fetch-resume": lambda: fetch_again(True),
          "start-newer": lambda: start_after_update("1:0.0.112-1"), "start-same": lambda: start_after_update("1:0.0.111-1"),
