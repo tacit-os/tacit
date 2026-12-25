@@ -473,14 +473,20 @@ def cover(pkg, ed, cat):
     sp = next((x for x in ed.get("issue", []) if x.get("pkg") == pkg and x.get("crop")), None)
     if not sp:
         return ""
-    urls = [x["url"] for x in cat.get(pkg, {}).get("shots", [])]
-    url = next((u for u in urls if hashlib.sha1(u.encode()).hexdigest().startswith(sp.get("shot", "-"))), "")
-    return cropped(shot(url, 2560), sp["crop"]) if url else ""
+    url, exact = shot_for(sp, cat)
+    return cropped(shot(url, 2560), sp["crop"]) if exact and url else ""
+
+
+def shot_for(sp, cat):
+    """the spread's chosen screenshot, and whether it is still in the catalogue. When the developer's site has
+    replaced it, fall back to the first screenshot without cropping it with the old one's crop"""
+    urls = [x["url"] for x in cat.get(sp["pkg"], {}).get("shots", [])]
+    return next(((u, True) for u in urls if hashlib.sha1(u.encode()).hexdigest().startswith(sp.get("shot", "-"))),
+                (urls[0] if urls else "", False))
 
 
 def issue_url(sp, cat):
-    urls = [x["url"] for x in cat.get(sp["pkg"], {}).get("shots", [])]
-    return next((u for u in urls if hashlib.sha1(u.encode()).hexdigest().startswith(sp.get("shot", "-"))), urls[0] if urls else "")
+    return shot_for(sp, cat)[0]
 
 
 def issue(ed, cat):
@@ -489,8 +495,10 @@ def issue(ed, cat):
     for sp in ed.get("issue", []):
         sp = dict(sp)
         if sp.get("pkg"):
-            url = issue_url(sp, cat)
-            pic = cropped(shot(url, 2560), sp.get("crop")) if url else ""
+            url, exact = shot_for(sp, cat)
+            pic = shot(url, 2560) if url else ""
+            if exact:
+                pic = cropped(pic, sp.get("crop"))
             sp["picture"], sp["tone"], sp["bright"] = pic, tone(pic), brightness(pic)
             sp["aspect"] = aspect(pic)
             w = run(["identify", "-format", "%w", pic]).strip() if pic else ""

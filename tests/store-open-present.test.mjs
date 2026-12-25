@@ -6,6 +6,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "fs
 import { tmpdir } from "os";
 import { join } from "path";
 import { check, done, read, tree } from "./lib/check.mjs";
+import { inScope, qmlFunction } from "./lib/qml.mjs";
 
 function calls(...args) {
   const dir = mkdtempSync(join(tmpdir(), "tacit-store-open-"));
@@ -29,4 +30,21 @@ check("and store.qml's IPC handler has present", /IpcHandler\s*\{[^]*?target:\s*
 check("Your apps named: goes there", same(calls("yours")[1], "call store page yours"), JSON.stringify(calls("yours")));
 check("Discover named: goes there", same(calls("discover")[1], "call store page discover"), JSON.stringify(calls("discover")));
 check("a search: searches", same(calls("search", "edit", "photos")[1], "call store search edit photos"), JSON.stringify(calls("search", "edit", "photos")));
+// A page named in store-open goes through IpcHandler.page: it must clear the search the way the header's buttons do,
+// and not stack a second Your apps onto the history when it is already there.
+const pageBody = qmlFunction(read("store.qml"), "page").body;
+const ipcPage = (start, name) => {
+  const root = { page: start, history: ["prev"], go(p) { this.history.push(p); this.page = p; }, leaveSearch() { this.left = true; } };
+  const field = { text: "edit photos" };
+  let shown = false;
+  const r = inScope({ root, field, present: () => { shown = true; } }, "name",
+    pageBody + "\nreturn { text: field.text, page: root.page, history: root.history.length, left: !!root.left };")(name);
+  return { ...r, shown };
+};
+const yours = ipcPage("search", "yours"), again = ipcPage("yours", "yours"), discover = ipcPage("search", "discover");
+check("naming a page clears the search and leaves the keys where typing starts one",
+  yours.text === "" && yours.left && yours.page === "yours" && yours.shown, JSON.stringify(yours));
+check("naming Your apps while already there does not stack the history", again.history === 1, JSON.stringify(again));
+check("naming Discover clears the search too", discover.text === "" && discover.left && discover.page === "discover" && discover.history === 0,
+  JSON.stringify(discover));
 done();

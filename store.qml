@@ -1480,7 +1480,7 @@ ApplicationWindow {
     IpcHandler {
         target: "store"
         function present(): void { root.visible = true; root.raise(); root.requestActivate(); }
-        function page(name: string): void { if (name === "yours") root.go("yours"); else { root.history = []; root.page = "discover"; } present(); }
+        function page(name: string): void { field.text = ""; root.leaveSearch(); if (name === "yours") { if (root.page !== "yours") root.go("yours"); } else { root.history = []; root.page = "discover"; } present(); }
         function search(words: string): void { field.text = words; root.runSearch(words); present(); }
         function state(): string { return JSON.stringify({ page: root.page, loaded: !!root.home, work: root.work, outcome: root.outcome }); }
     }
